@@ -27,7 +27,8 @@ FREE5GC_CONSOLE_SUBSCRIBER_DATA_FILE="${SCRIPT_DIR}/free5gc-console-subscriber-d
 FRU_CONSOLE_BASE_URL='http://127.0.0.1:40104'
 
 FRU_CONSOLE_LOGIN_DATA_FILE="${SCRIPT_DIR}/fru-console-login-data.json"
-FRU_CONSOLE_UE_DC_SWITCH_DATA_FILE="${SCRIPT_DIR}/fru-console-ue-dc-switch-data.json"
+FRU_CONSOLE_UE_DC_ON_DATA_FILE="${SCRIPT_DIR}/fru-console-ue-dc-on-data.json"
+FRU_CONSOLE_UE_DC_OFF_DATA_FILE="${SCRIPT_DIR}/fru-console-ue-dc-off-data.json"
 FRU_CONSOLE_UE_HANDOVER_DATA_FILE="${SCRIPT_DIR}/fru-console-ue-handover-data.json"
 FRU_CONSOLE_UE_HANDOVER_BACK_DATA_FILE="${SCRIPT_DIR}/fru-console-ue-handover-back-data.json"
 
@@ -112,6 +113,9 @@ fru_console_login() {
     return 0
 }
 
+# fru_console_ue_dc_switch <api path> <data file>
+#   DC on:  /api/console/gnb/ue/nrdc/target, with the secondary gNB's Xn address in the data file
+#   DC off: /api/console/gnb/ue/nrdc, the master gNB releases the secondary gNB bound to the UE
 fru_console_ue_dc_switch() {
     local token=$(fru_console_login)
     if [ -z "$token" ]; then
@@ -119,7 +123,7 @@ fru_console_ue_dc_switch() {
         return 1
     fi
 
-    if curl -s --fail -X POST $FRU_CONSOLE_BASE_URL/api/console/gnb/ue/nrdc -H "Content-Type: application/json" -H "Authorization: $token" -d @$FRU_CONSOLE_UE_DC_SWITCH_DATA_FILE; then
+    if curl -s --fail -X POST $FRU_CONSOLE_BASE_URL$1 -H "Content-Type: application/json" -H "Authorization: $token" -d @$2; then
         echo "UE DC switch successful!"
         return 0
     else
@@ -135,7 +139,7 @@ fru_console_ue_handover() {
         return 1
     fi
 
-    if curl -s --fail -X POST $FRU_CONSOLE_BASE_URL/api/console/gnb/ue/handover -H "Content-Type: application/json" -H "Authorization: $token" -d @$1; then
+    if curl -s --fail -X POST $FRU_CONSOLE_BASE_URL/api/console/gnb/ue/handover/target -H "Content-Type: application/json" -H "Authorization: $token" -d @$1; then
         echo "UE handover successful!"
         return 0
     else
@@ -257,7 +261,7 @@ main() {
                 exit 1
             fi
 
-            if ! fru_console_ue_dc_switch; then
+            if ! fru_console_ue_dc_switch /api/console/gnb/ue/nrdc/target $FRU_CONSOLE_UE_DC_ON_DATA_FILE; then
                 echo "Failed to switch UE DC!"
                 free5gc_console_subscriber_action "delete"
                 stop_docker_compose $DC_DYNAMIC_COMPOSE_FILE
@@ -280,7 +284,7 @@ main() {
                 exit 1
             fi
 
-            if ! fru_console_ue_dc_switch; then
+            if ! fru_console_ue_dc_switch /api/console/gnb/ue/nrdc $FRU_CONSOLE_UE_DC_OFF_DATA_FILE; then
                 echo "Failed to switch UE DC!"
                 free5gc_console_subscriber_action "delete"
                 stop_docker_compose $DC_DYNAMIC_COMPOSE_FILE

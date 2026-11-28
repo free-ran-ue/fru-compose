@@ -2,6 +2,6 @@
     "ip": "10.0.4.5",
     "port": 40104,
     "imsi": "imsi-208930000000001",
-    "targetIp": "10.0.4.3",
-    "targetPort": 40104
+    "xnDialIp": "10.0.1.2",
+    "xnDialPort": 31415
 }
