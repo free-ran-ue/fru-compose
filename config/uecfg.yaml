@@ -35,9 +35,6 @@ ue:
 
   accessType: "3GPP_ACCESS" # 3GPP_ACCESS, NON_3GPP_ACCESS
 
-  nrdc:
-    enable: false
-
   ueTunnelDevice: "ueTun"
 
 logger:
