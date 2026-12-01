@@ -4,7 +4,7 @@
 # Script for integration test
 #
 # Usage:
-#   ./integration-test.sh [basic | dc-static | dc-dynamic | ulcl | handover]
+#   ./integration-test.sh [basic | dc-static | dc-dynamic | ulcl | xnhandover | n2handover]
 #
 # Description:
 #   This script is used to test the functionality of free-ran-ue.
@@ -29,13 +29,18 @@ FRU_CONSOLE_BASE_URL='http://127.0.0.1:40104'
 FRU_CONSOLE_LOGIN_DATA_FILE="${SCRIPT_DIR}/fru-console-login-data.json"
 FRU_CONSOLE_UE_DC_ON_DATA_FILE="${SCRIPT_DIR}/fru-console-ue-dc-on-data.json"
 FRU_CONSOLE_UE_DC_OFF_DATA_FILE="${SCRIPT_DIR}/fru-console-ue-dc-off-data.json"
-FRU_CONSOLE_UE_HANDOVER_DATA_FILE="${SCRIPT_DIR}/fru-console-ue-handover-data.json"
-FRU_CONSOLE_UE_HANDOVER_BACK_DATA_FILE="${SCRIPT_DIR}/fru-console-ue-handover-back-data.json"
+FRU_CONSOLE_UE_XN_HANDOVER_DATA_FILE="${SCRIPT_DIR}/fru-console-ue-xn-handover-data.json"
+FRU_CONSOLE_UE_XN_HANDOVER_BACK_DATA_FILE="${SCRIPT_DIR}/fru-console-ue-xn-handover-back-data.json"
+FRU_CONSOLE_UE_N2_HANDOVER_DATA_FILE="${SCRIPT_DIR}/fru-console-ue-n2-handover-data.json"
+FRU_CONSOLE_UE_N2_HANDOVER_BACK_DATA_FILE="${SCRIPT_DIR}/fru-console-ue-n2-handover-back-data.json"
 
-TEST_POOL="basic|dc-static|dc-dynamic|ulcl|handover"
+FRU_CONSOLE_UE_XN_HANDOVER_API='/api/console/gnb/ue/handover/target'
+FRU_CONSOLE_UE_N2_HANDOVER_API='/api/console/gnb/ue/handover/n2'
+
+TEST_POOL="basic|dc-static|dc-dynamic|ulcl|xnhandover|n2handover"
 
 Usage() {
-    echo "Usage: $0 [basic | dc-static | dc-dynamic | ulcl | handover]"
+    echo "Usage: $0 [basic | dc-static | dc-dynamic | ulcl | xnhandover | n2handover]"
     exit 1
 }
 
@@ -132,6 +137,9 @@ fru_console_ue_dc_switch() {
     fi
 }
 
+# fru_console_ue_handover <api path> <data file>
+#   Xn: /api/console/gnb/ue/handover/target, with the target gNB's Xn address in the data file
+#   N2: /api/console/gnb/ue/handover/n2, with the target gNB's ID and TAC in the data file
 fru_console_ue_handover() {
     local token=$(fru_console_login)
     if [ -z "$token" ]; then
@@ -139,12 +147,81 @@ fru_console_ue_handover() {
         return 1
     fi
 
-    if curl -s --fail -X POST $FRU_CONSOLE_BASE_URL/api/console/gnb/ue/handover/target -H "Content-Type: application/json" -H "Authorization: $token" -d @$1; then
+    if curl -s --fail -X POST $FRU_CONSOLE_BASE_URL$1 -H "Content-Type: application/json" -H "Authorization: $token" -d @$2; then
         echo "UE handover successful!"
         return 0
     else
         echo "Failed to handover UE!"
         return 1
+    fi
+}
+
+# run_handover_test <api path> <data file> <back data file>
+#   Hands the UE over from gNB 1 to gNB 2 and back, checking the data plane after each handover.
+run_handover_test() {
+    if ! start_docker_compose $HO_COMPOSE_FILE; then
+        echo "Failed to start docker compose!"
+        exit 1
+    fi
+
+    if ! free5gc_console_subscriber_action "post"; then
+        echo "Failed to create subscriber!"
+        stop_docker_compose $HO_COMPOSE_FILE
+        exit 1
+    fi
+
+    docker exec -d ue ./free-ran-ue ue -c uecfg.yaml
+
+    sleep 3
+
+    if ! docker exec ue ping -I ueTun0 1.1.1.1 -c 5; then
+        echo "Failed to ping 1.1.1.1!"
+        free5gc_console_subscriber_action "delete"
+        stop_docker_compose $HO_COMPOSE_FILE
+        exit 1
+    fi
+
+    if ! fru_console_ue_handover $1 $2; then
+        echo "Failed to handover UE!"
+        free5gc_console_subscriber_action "delete"
+        stop_docker_compose $HO_COMPOSE_FILE
+        exit 1
+    fi
+
+    sleep 3
+
+    if ! docker exec ue ping -I ueTun0 1.1.1.1 -c 5; then
+        echo "Failed to ping 1.1.1.1!"
+        free5gc_console_subscriber_action "delete"
+        stop_docker_compose $HO_COMPOSE_FILE
+        exit 1
+    fi
+
+    if ! fru_console_ue_handover $1 $3; then
+        echo "Failed to handover UE back!"
+        free5gc_console_subscriber_action "delete"
+        stop_docker_compose $HO_COMPOSE_FILE
+        exit 1
+    fi
+
+    sleep 3
+
+    if ! docker exec ue ping -I ueTun0 1.1.1.1 -c 5; then
+        echo "Failed to ping 1.1.1.1!"
+        free5gc_console_subscriber_action "delete"
+        stop_docker_compose $HO_COMPOSE_FILE
+        exit 1
+    fi
+
+    if ! free5gc_console_subscriber_action "delete"; then
+        echo "Failed to delete subscriber!"
+        stop_docker_compose $HO_COMPOSE_FILE
+        exit 1
+    fi
+
+    if ! stop_docker_compose $HO_COMPOSE_FILE; then
+        echo "Failed to stop docker compose!"
+        exit 1
     fi
 }
 
@@ -359,71 +436,11 @@ main() {
                 exit 1
             fi
         ;;
-        "handover")
-            if ! start_docker_compose $HO_COMPOSE_FILE; then
-                echo "Failed to start docker compose!"
-                exit 1
-            fi
-
-            if ! free5gc_console_subscriber_action "post"; then
-                echo "Failed to create subscriber!"
-                stop_docker_compose $HO_COMPOSE_FILE
-                exit 1
-            fi
-
-            docker exec -d ue ./free-ran-ue ue -c uecfg.yaml
-
-            sleep 3
-
-            if ! docker exec ue ping -I ueTun0 1.1.1.1 -c 5; then
-                echo "Failed to ping 1.1.1.1!"
-                free5gc_console_subscriber_action "delete"
-                stop_docker_compose $HO_COMPOSE_FILE
-                exit 1
-            fi
-
-            if ! fru_console_ue_handover $FRU_CONSOLE_UE_HANDOVER_DATA_FILE; then
-                echo "Failed to handover UE!"
-                free5gc_console_subscriber_action "delete"
-                stop_docker_compose $HO_COMPOSE_FILE
-                exit 1
-            fi
-
-            sleep 3
-
-            if ! docker exec ue ping -I ueTun0 1.1.1.1 -c 5; then
-                echo "Failed to ping 1.1.1.1!"
-                free5gc_console_subscriber_action "delete"
-                stop_docker_compose $HO_COMPOSE_FILE
-                exit 1
-            fi
-
-            if ! fru_console_ue_handover $FRU_CONSOLE_UE_HANDOVER_BACK_DATA_FILE; then
-                echo "Failed to handover UE back!"
-                free5gc_console_subscriber_action "delete"
-                stop_docker_compose $HO_COMPOSE_FILE
-                exit 1
-            fi
-
-            sleep 3
-
-            if ! docker exec ue ping -I ueTun0 1.1.1.1 -c 5; then
-                echo "Failed to ping 1.1.1.1!"
-                free5gc_console_subscriber_action "delete"
-                stop_docker_compose $HO_COMPOSE_FILE
-                exit 1
-            fi
-
-            if ! free5gc_console_subscriber_action "delete"; then
-                echo "Failed to delete subscriber!"
-                stop_docker_compose $HO_COMPOSE_FILE
-                exit 1
-            fi
-
-            if ! stop_docker_compose $HO_COMPOSE_FILE; then
-                echo "Failed to stop docker compose!"
-                exit 1
-            fi
+        "xnhandover")
+            run_handover_test $FRU_CONSOLE_UE_XN_HANDOVER_API $FRU_CONSOLE_UE_XN_HANDOVER_DATA_FILE $FRU_CONSOLE_UE_XN_HANDOVER_BACK_DATA_FILE
+        ;;
+        "n2handover")
+            run_handover_test $FRU_CONSOLE_UE_N2_HANDOVER_API $FRU_CONSOLE_UE_N2_HANDOVER_DATA_FILE $FRU_CONSOLE_UE_N2_HANDOVER_BACK_DATA_FILE
         ;;
         *)
             Usage
